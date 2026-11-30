@@ -184,10 +184,12 @@ class _ArtworkFormState extends State<_ArtworkForm> {
             TextFormField(
               controller: _image,
               keyboardType: TextInputType.url,
+              autocorrect: false,
+              textCapitalization: TextCapitalization.none,
               decoration: const InputDecoration(
                 labelText: 'URL de imagen (Supabase, https)',
               ),
-              validator: (v) => (v ?? '').trim().startsWith('https://')
+              validator: (v) => (v ?? '').trim().toLowerCase().startsWith('https://')
                   ? null
                   : 'Debe empezar con https://',
             ),
@@ -209,7 +211,11 @@ class _ArtworkFormState extends State<_ArtworkForm> {
             'artist': _artist.text.trim(),
             'period': _period.text.trim(),
             'category': _category,
-            'imageUrl': _image.text.trim(),
+            // El esquema va en minúsculas aunque el teclado lo capitalice.
+            'imageUrl': _image.text.trim().replaceFirst(
+              RegExp('^https://', caseSensitive: false),
+              'https://',
+            ),
             'observation': _note.text.trim(),
           });
         },
