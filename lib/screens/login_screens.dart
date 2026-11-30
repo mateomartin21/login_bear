@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter/material.dart';
 import 'package:login_bear/screens/products_screen.dart';
 import 'package:login_bear/screens/sign_up_screen.dart';
@@ -92,19 +93,46 @@ class _LoginScreensState extends State<LoginScreens> {
       return;
     }
 
+    await _authenticate(
+      () => (widget.auth ?? FirebaseAuth.instance)
+          .signInWithEmailAndPassword(email: email, password: pass),
+    );
+  }
+
+  Future<void> _onGoogle() async {
+    if (_loading) return;
+    await _authenticate(() async {
+      final google = GoogleSignIn.instance;
+      await google.initialize();
+      final account = await google.authenticate();
+      await (widget.auth ?? FirebaseAuth.instance).signInWithCredential(
+        GoogleAuthProvider.credential(
+          idToken: account.authentication.idToken,
+        ),
+      );
+    });
+  }
+
+  /// Flujo común (correo o Google): spinner, error global genérico, animación de éxito y navegación.
+  Future<void> _authenticate(Future<void> Function() signIn) async {
     setState(() => _loading = true);
     _isSubmitting?.change(true);
     try {
-      await (widget.auth ?? FirebaseAuth.instance).signInWithEmailAndPassword(
-        email: email,
-        password: pass,
-      );
+      await signIn();
     } on FirebaseAuthException catch (e) {
       debugPrint('Firebase login falló: ${e.code}');
       _fail(
         e.code == 'network-request-failed'
             ? 'Sin conexión a internet'
             : 'Credenciales inválidas',
+      );
+      return;
+    } on GoogleSignInException catch (e) {
+      debugPrint('Google login falló: ${e.code}');
+      _fail(
+        e.code == GoogleSignInExceptionCode.canceled
+            ? 'Inicio de sesión cancelado'
+            : 'No se pudo iniciar sesión con Google',
       );
       return;
     }
@@ -304,6 +332,20 @@ class _LoginScreensState extends State<LoginScreens> {
                                 fontSize: 18,
                               ),
                             ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: Size(screenSize.width, 50),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: _loading ? null : _onGoogle,
+                      icon: const Icon(Icons.g_mobiledata, size: 32),
+                      label: Text(
+                        'Continuar con Google',
+                      ),
                     ),
                     const SizedBox(height: 20),
                     SizedBox(
