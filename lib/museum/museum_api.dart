@@ -46,6 +46,14 @@ class MuseumApi {
   Future<List<Artwork>> artworks() async =>
       (await _list('artworks')).map(Artwork.new).toList();
 
+  Future<void> saveArtwork(int? id, Json fields) => _send(
+    id == null ? 'POST' : 'PUT',
+    id == null ? 'artworks' : 'artworks/$id',
+    fields,
+  );
+
+  Future<void> deleteArtwork(int id) => _send('DELETE', 'artworks/$id');
+
   Future<List<Exhibition>> exhibitions() async =>
       (await _list('exhibitions')).map(Exhibition.new).toList();
 
