@@ -57,6 +57,7 @@ class NightMuseum extends StatelessWidget {
       LoginScreens(destination: _gallery, auth: auth);
 
   Widget _gallery(BuildContext context) => Gallery(
+    user: auth?.currentUser,
     onExit: () async {
       final navigator = Navigator.of(context);
       try {

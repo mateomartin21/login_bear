@@ -19,26 +19,77 @@ import tools.jackson.databind.ObjectMapper;
 @RequestMapping("/api")
 @CrossOrigin(origins = {"http://localhost:7357", "http://127.0.0.1:7357"})
 public class MuseumController {
-    record Artwork(int id, String title, String artist, String period, String imageUrl, String sourceUrl,
+    record Artwork(Integer id, String title, String artist, String period, String imageUrl, String sourceUrl,
                    String category, String observation, String imageAsset) {}
     record Exhibition(String id, String title, List<Integer> artworkIds) {}
     record Draft(String title, List<Integer> artworkIds) {}
 
     private final JdbcTemplate db;
-    private final List<Artwork> catalog;
-    private final Set<Integer> artworkIds;
 
     MuseumController(JdbcTemplate db, ObjectMapper json) throws IOException {
         this.db = db;
-        try (var source = new ClassPathResource("artworks.json").getInputStream()) {
-            catalog = json.readValue(source, new TypeReference<List<Artwork>>() {});
+        // La primera vez se siembra la tabla con las 12 obras de The Met incluidas en el JAR.
+        if (db.queryForObject("select count(*) from artworks", Integer.class) == 0) {
+            try (var source = new ClassPathResource("artworks.json").getInputStream()) {
+                for (var art : json.readValue(source, new TypeReference<List<Artwork>>() {})) insert(art.id(), art);
+            }
         }
-        artworkIds = catalog.stream().map(Artwork::id).collect(Collectors.toUnmodifiableSet());
     }
 
     @GetMapping("/artworks")
     List<Artwork> artworks() {
-        return catalog;
+        return db.query("select * from artworks order by id", (row, index) -> new Artwork(row.getInt("id"),
+                row.getString("title"), row.getString("artist"), row.getString("period"),
+                row.getString("image_url"), row.getString("source_url"), row.getString("category"),
+                row.getString("observation"), row.getString("image_asset")));
+    }
+
+    @PostMapping("/artworks")
+    @ResponseStatus(HttpStatus.CREATED)
+    Artwork createArtwork(@RequestBody Artwork draft) {
+        // ponytail: max+1 no es seguro con escrituras concurrentes; usar una secuencia si hay varios editores.
+        int id = db.queryForObject("select coalesce(max(id), 0) + 1 from artworks", Integer.class);
+        return insert(id, validate(draft));
+    }
+
+    @PutMapping("/artworks/{id}")
+    Artwork updateArtwork(@PathVariable int id, @RequestBody Artwork draft) {
+        var art = validate(draft);
+        requireFound(db.update("update artworks set title = ?, artist = ?, period = ?, image_url = ?, "
+                + "source_url = ?, category = ?, observation = ? where id = ?", art.title(), art.artist(),
+                art.period(), art.imageUrl(), art.sourceUrl(), art.category(), art.observation(), id));
+        return artworks().stream().filter(item -> item.id() == id).findFirst().orElseThrow();
+    }
+
+    @DeleteMapping("/artworks/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteArtwork(@PathVariable int id) {
+        boolean used = exhibitions().stream().anyMatch(room -> room.artworkIds().contains(id));
+        if (used) throw new ResponseStatusException(HttpStatus.CONFLICT, "Artwork is part of an album");
+        requireFound(db.update("delete from artworks where id = ?", id));
+    }
+
+    private Artwork insert(int id, Artwork art) {
+        db.update("insert into artworks (id, title, artist, period, image_url, source_url, category, observation, "
+                + "image_asset) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", id, art.title(), art.artist(), art.period(),
+                art.imageUrl(), art.sourceUrl(), art.category(), art.observation(), art.imageAsset());
+        return new Artwork(id, art.title(), art.artist(), art.period(), art.imageUrl(), art.sourceUrl(),
+                art.category(), art.observation(), art.imageAsset());
+    }
+
+    private static Artwork validate(Artwork art) {
+        String observation = art.observation() == null ? "" : art.observation().strip();
+        if (blank(art.title(), 150) || blank(art.artist(), 150) || blank(art.period(), 60)
+                || blank(art.category(), 40) || observation.length() > 500
+                || art.imageUrl() == null || !art.imageUrl().startsWith("https://") || art.imageUrl().length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid artwork");
+        }
+        return new Artwork(0, art.title().strip(), art.artist().strip(), art.period().strip(), art.imageUrl().strip(),
+                art.sourceUrl(), art.category().strip(), observation, null);
+    }
+
+    private static boolean blank(String value, int max) {
+        return value == null || value.isBlank() || value.strip().length() > max;
     }
 
     @GetMapping("/exhibitions")
@@ -75,11 +126,15 @@ public class MuseumController {
         String title = draft.title() == null ? "" : draft.title().strip();
         var ids = draft.artworkIds();
         if (title.isEmpty() || title.length() > 100 || ids == null || ids.isEmpty()
-                || ids.size() > 30 || ids.stream().anyMatch(value -> value == null || !artworkIds.contains(value))
+                || ids.size() > 30 || ids.stream().anyMatch(value -> value == null || !artworkIds().contains(value))
                 || new HashSet<>(ids).size() != ids.size()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid title or artwork selection");
         }
         return new Exhibition(id, title, ids);
+    }
+
+    private Set<Integer> artworkIds() {
+        return artworks().stream().map(Artwork::id).collect(Collectors.toUnmodifiableSet());
     }
 
     private static String ids(Exhibition exhibition) {

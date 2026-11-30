@@ -1,16 +1,20 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import 'artwork_admin.dart';
 import 'artwork_view.dart';
 import 'collection_view.dart';
 import 'exhibition_editor.dart';
 import 'museum_api.dart';
+import 'museum_settings.dart';
 import 'night_art_card.dart';
 import 'print_archive.dart';
 
 class Gallery extends StatefulWidget {
-  const Gallery({this.onExit, super.key});
+  const Gallery({this.onExit, this.user, super.key});
 
   final Future<void> Function()? onExit;
+  final User? user;
 
   @override
   State<Gallery> createState() => _GalleryState();
@@ -34,6 +38,15 @@ class _GalleryState extends State<Gallery> {
       builder: (_) => ArtworkView(works: works, start: start),
     ),
   );
+
+  Future<void> _manage(List<Artwork> works) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => ArtworkAdmin(_api, works)),
+    );
+    if (mounted && changed == true) {
+      setState(() => _collection = _api.artworks());
+    }
+  }
 
   Future<void> _edit(List<Artwork> works, [Exhibition? exhibition]) async {
     final changed = await Navigator.of(context).push<bool>(
@@ -88,6 +101,25 @@ class _GalleryState extends State<Gallery> {
                 _search = !_search;
               }),
             ),
+            if (works != null)
+              IconButton(
+                tooltip: 'Administrar obras',
+                icon: const Icon(Icons.edit_note),
+                onPressed: () => _manage(works),
+              ),
+            if (widget.onExit != null)
+              IconButton(
+                tooltip: 'Configuración',
+                icon: const Icon(Icons.settings),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => MuseumSettings(
+                      user: widget.user,
+                      onExit: widget.onExit!,
+                    ),
+                  ),
+                ),
+              ),
             if (widget.onExit != null)
               IconButton(
                 tooltip: 'Cerrar sesión',
@@ -123,7 +155,7 @@ class _GalleryState extends State<Gallery> {
             : works == null || works.isEmpty
             ? _retry(
                 () => setState(() => _collection = _api.artworks()),
-                'La colección no está disponible.',
+                'Servidor no disponible.',
               )
             : IndexedStack(
                 index: _tab,
