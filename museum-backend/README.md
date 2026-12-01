@@ -34,4 +34,12 @@ Para Android, inicia el dispositivo virtual y ejecuta `flutter run -t lib/museum
 
 Por defecto se guardan los cambios en `museum-backend/data/` con H2. Para usar PostgreSQL, crea una base vacía, define `MUSEUM_DB_URL` con su URL JDBC y configura `MUSEUM_DB_USER` y `MUSEUM_DB_PASSWORD` en el entorno del backend.
 
+### Cargar imágenes de obras
+
+En Supabase Storage, usa un bucket público llamado `productos`. Configura `MUSEUM_SUPABASE_URL` con la URL del proyecto y `MUSEUM_SUPABASE_KEY` con una clave de servidor. Ambas variables se leen en Spring Boot al arrancar. La clave se guarda en el entorno del servidor.
+
+Para la prueba local con Firebase Auth Emulator, arranca Spring Boot con `MUSEUM_AUTH_EMULATOR=true` y Flutter con `--dart-define=MUSEUM_AUTH_EMULATOR=true`. Para un proyecto Firebase real configura `MUSEUM_FIREBASE_API_KEY` en Spring Boot con la API key del proyecto Firebase y desactiva el modo emulador en ambos procesos.
+
+Desde **Administrar obras → Nueva obra** o **Editar**, pulsa **Seleccionar imagen** y elige una imagen JPEG, PNG o WebP de hasta 6 MB. **Guardar** envía el archivo y el token de Firebase a Spring Boot. El servidor verifica la sesión, sube el archivo a `productos/obras/` y guarda la URL pública en `artworks.image_url`. Puedes comprobar la coincidencia entre el nombre del objeto del bucket y el final de `imageUrl` en `GET /api/artworks`. La opción de pegar una URL HTTPS sigue disponible para archivos que ya están alojados. Eliminar una ficha del catálogo conserva el archivo en Storage.
+
 En **Explorar**, abre una obra o inicia un recorrido guiado. En **Álbumes**, elige obras, ajusta el orden y guarda el álbum. Usa el lápiz para editarlo o borrarlo.

@@ -21,7 +21,7 @@ class Gallery extends StatefulWidget {
 }
 
 class _GalleryState extends State<Gallery> {
-  final _api = MuseumApi();
+  late final _api = MuseumApi(idToken: widget.user?.getIdToken);
   late var _collection = _api.artworks();
   late var _exhibitions = _api.exhibitions();
   final _saved = <int>{};

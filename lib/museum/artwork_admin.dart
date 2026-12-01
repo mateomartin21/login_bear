@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'artwork_form.dart';
 import 'artwork_view.dart';
 import 'museum_api.dart';
-
-const artworkCategories = ['Pintura', 'Grabado', 'Textil', 'Objetos'];
 
 /// CRUD de obras contra Spring Boot. Devuelve true si algo cambió.
 class ArtworkAdmin extends StatefulWidget {
@@ -19,37 +18,39 @@ class ArtworkAdmin extends StatefulWidget {
 class _ArtworkAdminState extends State<ArtworkAdmin> {
   late var _works = widget.works;
   bool _changed = false;
+  bool _saving = false;
 
   // Ejecuta una operación, recarga el catálogo y avisa del fallo; nunca lo traga.
-  Future<void> _run(Future<void> Function() op, String ok) async {
+  Future<void> _run(Future<void> Function() op, String ok, String error) async {
     final messenger = ScaffoldMessenger.of(context);
+    setState(() => _saving = true);
     try {
       await op();
+      _changed = true;
       final fresh = await widget.api.artworks();
       if (!mounted) return;
       setState(() {
         _works = fresh;
-        _changed = true;
       });
       messenger.showSnackBar(SnackBar(content: Text(ok)));
     } on Exception {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('No se pudo completar. ¿La obra está en un álbum?'),
-        ),
-      );
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text(error)));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _edit([Artwork? art]) async {
-    final fields = await showDialog<Json>(
+    final draft = await showDialog<ArtworkDraft>(
       context: context,
-      builder: (_) => _ArtworkForm(art),
+      builder: (_) => ArtworkForm(art),
     );
-    if (fields == null) return;
+    if (!mounted || draft == null) return;
     await _run(
-      () => widget.api.saveArtwork(art?.id, fields),
+      () => widget.api.saveArtwork(art?.id, draft.fields, image: draft.image),
       art == null ? 'Obra creada' : 'Obra actualizada',
+      'No se pudo guardar la obra. Revisa la imagen y la conexión.',
     );
   }
 
@@ -70,8 +71,12 @@ class _ArtworkAdminState extends State<ArtworkAdmin> {
         ],
       ),
     );
-    if (sure == true) {
-      await _run(() => widget.api.deleteArtwork(art.id), 'Obra eliminada');
+    if (mounted && sure == true) {
+      await _run(
+        () => widget.api.deleteArtwork(art.id),
+        'Obra eliminada',
+        'No se pudo eliminar. Comprueba si la obra pertenece a un álbum.',
+      );
     }
   }
 
@@ -79,12 +84,20 @@ class _ArtworkAdminState extends State<ArtworkAdmin> {
   Widget build(BuildContext context) => PopScope(
     canPop: false,
     onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) Navigator.of(context).pop(_changed);
+      if (!didPop && !_saving) Navigator.of(context).pop(_changed);
     },
     child: Scaffold(
-      appBar: AppBar(title: const Text('Administrar obras')),
+      appBar: AppBar(
+        title: const Text('Administrar obras'),
+        bottom: _saving
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(4),
+                child: LinearProgressIndicator(),
+              )
+            : null,
+      ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _edit,
+        onPressed: _saving ? null : _edit,
         icon: const Icon(Icons.add),
         label: const Text('Nueva obra'),
       ),
@@ -98,7 +111,11 @@ class _ArtworkAdminState extends State<ArtworkAdmin> {
               borderRadius: BorderRadius.circular(6),
               child: SizedBox(width: 54, height: 54, child: ArtworkImage(art)),
             ),
-            title: Text(art.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            title: Text(
+              art.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             subtitle: Text('${art.artist} · ${art.category}'),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -106,12 +123,12 @@ class _ArtworkAdminState extends State<ArtworkAdmin> {
                 IconButton(
                   tooltip: 'Editar',
                   icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => _edit(art),
+                  onPressed: _saving ? null : () => _edit(art),
                 ),
                 IconButton(
                   tooltip: 'Eliminar',
                   icon: const Icon(Icons.delete_outline),
-                  onPressed: () => _delete(art),
+                  onPressed: _saving ? null : () => _delete(art),
                 ),
               ],
             ),
@@ -119,108 +136,5 @@ class _ArtworkAdminState extends State<ArtworkAdmin> {
         },
       ),
     ),
-  );
-}
-
-class _ArtworkForm extends StatefulWidget {
-  const _ArtworkForm(this.art);
-
-  final Artwork? art;
-
-  @override
-  State<_ArtworkForm> createState() => _ArtworkFormState();
-}
-
-class _ArtworkFormState extends State<_ArtworkForm> {
-  final _key = GlobalKey<FormState>();
-  late final _title = TextEditingController(text: widget.art?.title);
-  late final _artist = TextEditingController(text: widget.art?.artist);
-  late final _period = TextEditingController(text: widget.art?.period);
-  late final _image = TextEditingController(text: widget.art?.imageUrl);
-  late final _note = TextEditingController(text: widget.art?.observation);
-  late var _category = artworkCategories.contains(widget.art?.category)
-      ? widget.art!.category
-      : artworkCategories.first;
-
-  @override
-  void dispose() {
-    for (final c in [_title, _artist, _period, _image, _note]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  String? _required(String? v) =>
-      v == null || v.trim().isEmpty ? 'Requerido' : null;
-
-  Widget _field(TextEditingController c, String label, {bool req = true}) =>
-      TextFormField(
-        controller: c,
-        decoration: InputDecoration(labelText: label),
-        validator: req ? _required : null,
-      );
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.art == null ? 'Nueva obra' : 'Editar obra'),
-    content: Form(
-      key: _key,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _field(_title, 'Título'),
-            _field(_artist, 'Artista'),
-            _field(_period, 'Periodo'),
-            DropdownButtonFormField<String>(
-              initialValue: _category,
-              decoration: const InputDecoration(labelText: 'Categoría'),
-              items: [
-                for (final c in artworkCategories)
-                  DropdownMenuItem(value: c, child: Text(c)),
-              ],
-              onChanged: (v) => setState(() => _category = v ?? _category),
-            ),
-            TextFormField(
-              controller: _image,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              textCapitalization: TextCapitalization.none,
-              decoration: const InputDecoration(
-                labelText: 'URL de imagen (Supabase, https)',
-              ),
-              validator: (v) => (v ?? '').trim().toLowerCase().startsWith('https://')
-                  ? null
-                  : 'Debe empezar con https://',
-            ),
-            _field(_note, 'Observación', req: false),
-          ],
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancelar'),
-      ),
-      FilledButton(
-        onPressed: () {
-          if (!_key.currentState!.validate()) return;
-          Navigator.pop<Json>(context, {
-            'title': _title.text.trim(),
-            'artist': _artist.text.trim(),
-            'period': _period.text.trim(),
-            'category': _category,
-            // El esquema va en minúsculas aunque el teclado lo capitalice.
-            'imageUrl': _image.text.trim().replaceFirst(
-              RegExp('^https://', caseSensitive: false),
-              'https://',
-            ),
-            'observation': _note.text.trim(),
-          });
-        },
-        child: const Text('Guardar'),
-      ),
-    ],
   );
 }

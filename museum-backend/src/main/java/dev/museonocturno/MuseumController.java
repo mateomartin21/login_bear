@@ -4,12 +4,14 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.core.type.TypeReference;
@@ -20,14 +22,22 @@ import tools.jackson.databind.ObjectMapper;
 @CrossOrigin(origins = {"http://localhost:7357", "http://127.0.0.1:7357"})
 public class MuseumController {
     record Artwork(Integer id, String title, String artist, String period, String imageUrl, String sourceUrl,
-                   String category, String observation, String imageAsset) {}
+                   String category, String observation, String imageAsset) {
+        Artwork withImage(String url) {
+            return new Artwork(id, title, artist, period, url, sourceUrl, category, observation, null);
+        }
+    }
     record Exhibition(String id, String title, List<Integer> artworkIds) {}
     record Draft(String title, List<Integer> artworkIds) {}
 
     private final JdbcTemplate db;
+    private final ObjectMapper json;
+    private final ArtworkStorage storage;
 
-    MuseumController(JdbcTemplate db, ObjectMapper json) throws IOException {
+    MuseumController(JdbcTemplate db, ObjectMapper json, ArtworkStorage storage) throws IOException {
         this.db = db;
+        this.json = json;
+        this.storage = storage;
         // La primera vez se siembra la tabla con las 12 obras de The Met incluidas en el JAR.
         if (db.queryForObject("select count(*) from artworks", Integer.class) == 0) {
             try (var source = new ClassPathResource("artworks.json").getInputStream()) {
@@ -44,21 +54,59 @@ public class MuseumController {
                 row.getString("observation"), row.getString("image_asset")));
     }
 
-    @PostMapping("/artworks")
+    @PostMapping(value = "/artworks", consumes = "application/json")
     @ResponseStatus(HttpStatus.CREATED)
-    Artwork createArtwork(@RequestBody Artwork draft) {
-        // ponytail: max+1 no es seguro con escrituras concurrentes; usar una secuencia si hay varios editores.
+    synchronized Artwork createArtwork(@RequestBody Artwork draft) {
+        // Para varias instancias del backend, asignar estos ID con una secuencia de la base de datos.
         int id = db.queryForObject("select coalesce(max(id), 0) + 1 from artworks", Integer.class);
         return insert(id, validate(draft));
     }
 
-    @PutMapping("/artworks/{id}")
+    @PutMapping(value = "/artworks/{id}", consumes = "application/json")
     Artwork updateArtwork(@PathVariable int id, @RequestBody Artwork draft) {
         var art = validate(draft);
-        requireFound(db.update("update artworks set title = ?, artist = ?, period = ?, image_url = ?, "
-                + "source_url = ?, category = ?, observation = ? where id = ?", art.title(), art.artist(),
-                art.period(), art.imageUrl(), art.sourceUrl(), art.category(), art.observation(), id));
+        var previous = artworks().stream().filter(item -> item.id() == id).findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        requireFound(db.update("update artworks set title = ?, artist = ?, period = ?, "
+                + "image_asset = ?, image_url = ?, source_url = ?, category = ?, observation = ? where id = ?",
+                art.title(), art.artist(), art.period(),
+                Objects.equals(previous.imageUrl(), art.imageUrl()) ? previous.imageAsset() : null,
+                art.imageUrl(), art.sourceUrl(), art.category(), art.observation(), id));
         return artworks().stream().filter(item -> item.id() == id).findFirst().orElseThrow();
+    }
+
+    @PostMapping(value = "/artworks", consumes = "multipart/form-data")
+    @ResponseStatus(HttpStatus.CREATED)
+    Artwork createWithImage(@RequestHeader(value = "Authorization", required = false) String token,
+                            @RequestParam("draft") String draft, @RequestParam("image") MultipartFile image) {
+        return saveWithImage(null, token, draft, image);
+    }
+
+    @PutMapping(value = "/artworks/{id}", consumes = "multipart/form-data")
+    Artwork updateWithImage(@PathVariable int id, @RequestHeader(value = "Authorization", required = false) String token,
+                            @RequestParam("draft") String draft, @RequestParam("image") MultipartFile image) {
+        return saveWithImage(id, token, draft, image);
+    }
+
+    private Artwork saveWithImage(Integer id, String token, String draft, MultipartFile file) {
+        storage.requireUser(token);
+        Artwork artwork;
+        try {
+            artwork = json.readValue(draft, Artwork.class);
+        } catch (tools.jackson.core.JacksonException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid artwork JSON", e);
+        }
+        if (artwork == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid artwork");
+        validate(artwork.withImage("https://pending.invalid"));
+        if (id != null && !artworkIds().contains(id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var uploaded = storage.upload(file);
+        try {
+            var ready = artwork.withImage(uploaded.url());
+            return id == null ? createArtwork(ready) : updateArtwork(id, ready);
+        } catch (RuntimeException e) {
+            storage.discard(uploaded, e);
+            throw e;
+        }
     }
 
     @DeleteMapping("/artworks/{id}")

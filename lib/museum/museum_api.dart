@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 
 typedef Json = Map<String, Object?>;
 
@@ -36,6 +37,9 @@ class Exhibition {
 }
 
 class MuseumApi {
+  MuseumApi({this.idToken});
+
+  final Future<String?> Function()? idToken;
   static String get _base =>
       const String.fromEnvironment('MUSEUM_API').isNotEmpty
       ? const String.fromEnvironment('MUSEUM_API')
@@ -46,11 +50,29 @@ class MuseumApi {
   Future<List<Artwork>> artworks() async =>
       (await _list('artworks')).map(Artwork.new).toList();
 
-  Future<void> saveArtwork(int? id, Json fields) => _send(
-    id == null ? 'POST' : 'PUT',
-    id == null ? 'artworks' : 'artworks/$id',
-    fields,
-  );
+  Future<void> saveArtwork(int? id, Json fields, {XFile? image}) async {
+    final method = id == null ? 'POST' : 'PUT';
+    final path = id == null ? 'artworks' : 'artworks/$id';
+    if (image == null) {
+      await _send(method, path, fields);
+      return;
+    }
+
+    final token = await idToken?.call();
+    if (token == null) throw http.ClientException('Firebase session required');
+    final request = http.MultipartRequest(method, Uri.parse('$_base/api/$path'))
+      ..headers['Authorization'] = 'Bearer $token'
+      ..fields['draft'] = jsonEncode(fields)
+      ..files.add(
+        http.MultipartFile(
+          'image',
+          image.openRead(),
+          await image.length(),
+          filename: image.name,
+        ),
+      );
+    await _execute(request, const Duration(seconds: 40));
+  }
 
   Future<void> deleteArtwork(int id) => _send('DELETE', 'artworks/$id');
 
@@ -75,17 +97,21 @@ class MuseumApi {
   }
 
   Future<String> _send(String method, String path, [Json? body]) async {
+    final request = http.Request(method, Uri.parse('$_base/api/$path'));
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
+    return _execute(request, const Duration(seconds: 8));
+  }
+
+  Future<String> _execute(http.BaseRequest request, Duration timeout) async {
     final client = http.Client();
     try {
-      final request = http.Request(method, Uri.parse('$_base/api/$path'));
-      if (body != null) {
-        request.headers['Content-Type'] = 'application/json';
-        request.body = jsonEncode(body);
-      }
       final response = await client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 8));
+          .timeout(timeout);
       if (response.statusCode >= 400) {
         throw http.ClientException('HTTP ${response.statusCode}', request.url);
       }
