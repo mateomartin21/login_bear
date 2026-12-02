@@ -45,7 +45,8 @@ def optional(node, mappings):
 
 COMPONENTS = {"Node": 2, "Shape": 3, "Ellipse": 4, "Rectangle": 7,
               "SolidColor": 18, "Fill": 20, "Event": 128, "PointsPath": 16,
-              "StraightVertex": 5, "CubicDetachedVertex": 6}
+              "StraightVertex": 5, "CubicDetachedVertex": 6,
+              "CubicAsymmetricVertex": 34, "CubicMirroredVertex": 35}
 TRANSFORMS = [("x", 13, real), ("y", 14, real), ("rotation", 15, real),
               ("opacity", 18, real), ("width", 20, real), ("height", 21, real),
               ("cornerRadiusTL", 31, real), ("colorValue", 37, color)]
@@ -68,12 +69,18 @@ def compile_scene(root):
         mappings = TRANSFORMS
         if node.tag == "StraightVertex":
             mappings = [("x", 24, real), ("y", 25, real), ("radius", 26, real)]
+        if node.tag == "CubicAsymmetricVertex":
+            mappings = [("x", 24, real), ("y", 25, real), ("rotation", 79, real),
+                        ("inDistance", 80, real), ("outDistance", 81, real)]
+        if node.tag == "CubicMirroredVertex":
+            mappings = [("x", 24, real), ("y", 25, real),
+                        ("rotation", 82, real), ("distance", 83, real)]
         if node.tag == "CubicDetachedVertex":
             mappings = [("x", 24, real), ("y", 25, real), ("inRotation", 84, real),
                         ("inDistance", 85, real), ("outRotation", 86, real),
                         ("outDistance", 87, real)]
-            if "id" in node.attrib:
-                vertices.add(node.attrib["id"])
+        if node.tag.endswith("Vertex") and "id" in node.attrib:
+            vertices.add(node.attrib["id"])
         if node.tag == "PointsPath":
             mappings = [("isClosed", 32, lambda value: uint(value == "true"))]
         components.append(record(COMPONENTS[node.tag], field(5, parent_id),
