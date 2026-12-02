@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter/material.dart';
+import 'package:login_bear/museum/notion_sign_in.dart';
 import 'package:login_bear/screens/products_screen.dart';
 import 'package:login_bear/screens/sign_up_screen.dart';
 import 'package:login_bear/widgets/forgot_password_dialog.dart';
@@ -113,7 +114,14 @@ class _LoginScreensState extends State<LoginScreens> {
     });
   }
 
-  /// Flujo común (correo o Google): spinner, error global genérico, animación de éxito y navegación.
+  Future<void> _onNotion() async {
+    if (_loading) return;
+    await _authenticate(
+      () => signInWithNotion(widget.auth ?? FirebaseAuth.instance),
+    );
+  }
+
+  /// Gestiona la espera, el error y la navegación después del inicio de sesión.
   Future<void> _authenticate(Future<void> Function() signIn) async {
     setState(() => _loading = true);
     _isSubmitting?.change(true);
@@ -134,6 +142,9 @@ class _LoginScreensState extends State<LoginScreens> {
             ? 'Inicio de sesión cancelado'
             : 'No se pudo iniciar sesión con Google',
       );
+      return;
+    } on NotionSignInException catch (e) {
+      _fail(e.message);
       return;
     }
 
@@ -347,6 +358,20 @@ class _LoginScreensState extends State<LoginScreens> {
                         'Continuar con Google',
                       ),
                     ),
+                    if (museum && supportsNotionSignIn) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: Size(screenSize.width, 50),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _loading ? null : _onNotion,
+                        icon: const Icon(Icons.description_outlined),
+                        label: const Text('Continuar con Notion'),
+                      ),
+                    ],
                     const SizedBox(height: 20),
                     SizedBox(
                       width: screenSize.width,
