@@ -15,6 +15,9 @@ class MuseumSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final photo = user?.photoURL;
     final created = user?.metadata.creationTime;
+    final usesNotion = user?.uid.startsWith('notion:') ?? false;
+    final label =
+        user?.email ?? (usesNotion ? 'Cuenta de Notion' : 'Sin correo');
     return Scaffold(
       appBar: AppBar(title: const Text('Configuración')),
       body: ListView(
@@ -30,16 +33,15 @@ class MuseumSettings extends StatelessWidget {
                     backgroundImage: photo == null ? null : NetworkImage(photo),
                     child: photo == null
                         ? Text(
-                            (user?.email ?? '?')[0].toUpperCase(),
+                            usesNotion
+                                ? 'N'
+                                : (user?.email ?? '?')[0].toUpperCase(),
                             style: const TextStyle(fontSize: 32),
                           )
                         : null,
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    user?.email ?? 'Sin correo',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
+                  Text(label, style: Theme.of(context).textTheme.titleMedium),
                   const Divider(height: 32),
                   _row('UID', user?.uid ?? '-'),
                   _row('Cuenta creada', created == null ? '-' : _date(created)),

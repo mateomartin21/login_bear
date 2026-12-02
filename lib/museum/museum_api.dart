@@ -40,6 +40,8 @@ class MuseumApi {
   MuseumApi({this.idToken});
 
   final Future<String?> Function()? idToken;
+  static Uri endpoint(String path) => Uri.parse('$_base/api/$path');
+
   static String get _base =>
       const String.fromEnvironment('MUSEUM_API').isNotEmpty
       ? const String.fromEnvironment('MUSEUM_API')
@@ -60,7 +62,7 @@ class MuseumApi {
 
     final token = await idToken?.call();
     if (token == null) throw http.ClientException('Firebase session required');
-    final request = http.MultipartRequest(method, Uri.parse('$_base/api/$path'))
+    final request = http.MultipartRequest(method, endpoint(path))
       ..headers['Authorization'] = 'Bearer $token'
       ..fields['draft'] = jsonEncode(fields)
       ..files.add(
@@ -97,7 +99,7 @@ class MuseumApi {
   }
 
   Future<String> _send(String method, String path, [Json? body]) async {
-    final request = http.Request(method, Uri.parse('$_base/api/$path'));
+    final request = http.Request(method, endpoint(path));
     if (body != null) {
       request.headers['Content-Type'] = 'application/json';
       request.body = jsonEncode(body);
